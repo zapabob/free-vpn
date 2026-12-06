@@ -54,6 +54,9 @@ func main() {
 		slog.Error("client init failed", "err", err)
 		os.Exit(1)
 	}
+	// The CLI reads cfg.ConfDir/KeyFile directly below, so normalize here as
+	// well: New() only expanded its own copy.
+	cfg.Config = cfg.Config.NormalizePaths()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

@@ -34,16 +34,19 @@ func wgDir() string {
 // InstallTunnel copies confPath into the WireGuard configurations folder and
 // installs the tunnel service. Requires elevation.
 func (t *Tunnel) InstallTunnel(confPath string) error {
-	dst := filepath.Join(wgDir(), "Data", "Configurations", t.Name+".conf")
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
+	dir := filepath.Join(wgDir(), "Data", "Configurations")
+	dst := filepath.Join(dir, t.Name+".conf")
+	// A non-elevated process cannot write under Program Files; report that
+	// clearly instead of surfacing a confusing MkdirAll error.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("cannot write the WireGuard configurations folder %s: %v (run elevated)", dir, err)
 	}
 	raw, err := os.ReadFile(confPath)
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(dst, raw, 0o600); err != nil {
-		return err
+		return fmt.Errorf("write %s: %v (run elevated)", dst, err)
 	}
 	cmd := exec.Command(wireguardExe(), "/installtunnelservice", dst)
 	out, err := cmd.CombinedOutput()

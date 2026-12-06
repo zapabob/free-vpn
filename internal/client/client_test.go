@@ -203,9 +203,15 @@ func TestNewValidates(t *testing.T) {
 	if _, err := New(base2); err == nil {
 		t.Fatal("missing token must fail")
 	}
-	base3 := base
-	base3.KeyFile = ""
-	if _, err := New(base3); err == nil {
-		t.Fatal("missing keyFile must fail")
+	// Empty keyFile/confDir now default to the per-user FreeVPN folder.
+	def := base
+	def.KeyFile = ""
+	def.ConfDir = ""
+	c, err := New(def)
+	if err != nil {
+		t.Fatalf("empty paths must default, not fail: %v", err)
+	}
+	if c.cfg.KeyFile == "" || c.cfg.ConfDir == "" {
+		t.Fatal("defaults must be filled in")
 	}
 }

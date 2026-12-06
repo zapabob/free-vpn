@@ -66,6 +66,7 @@ type Client struct {
 // New builds a client. Path fields accept %VAR% / $VAR expansion so example
 // configs can carry per-user locations.
 func New(cfg Config) (*Client, error) {
+	cfg = cfg.NormalizePaths()
 	if cfg.ControlURL == "" || cfg.Token == "" || cfg.Node == "" {
 		return nil, errors.New("client: controlUrl, token and node are required")
 	}
@@ -75,8 +76,6 @@ func New(cfg Config) (*Client, error) {
 	if cfg.ConfDir == "" {
 		return nil, errors.New("client: confDir is required")
 	}
-	cfg.KeyFile = expandPath(cfg.KeyFile)
-	cfg.ConfDir = expandPath(cfg.ConfDir)
 	if cfg.TunnelName == "" {
 		cfg.TunnelName = "freevpn-" + cfg.Node
 	}
@@ -90,18 +89,76 @@ func New(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg, http: hc}, nil
 }
 
-// expandPath expands Windows %VAR% and POSIX $VAR in config paths.
+// NormalizePaths expands environment variables in the path fields and fills
+// in per-user defaults when they are unset. Both the library and the CLI
+// must call it: the CLI reads cfg.ConfDir directly, and an unexpanded
+// "%APPDATA%/..." string silently becomes a directory named "%APPDATA%"
+// under the process working directory (observed as
+// C:\Windows\System32\%APPDATA% when run from an elevated system32 shell).
+func (c Config) NormalizePaths() Config {
+	if c.KeyFile == "" {
+		c.KeyFile = defaultDataDir() + "/wg0.key"
+	}
+	if c.ConfDir == "" {
+		c.ConfDir = defaultDataDir() + "/conf"
+	}
+	c.KeyFile = expandPath(c.KeyFile)
+	c.ConfDir = expandPath(c.ConfDir)
+	c.CACert = expandPath(c.CACert)
+	return c
+}
+
+// defaultDataDir is the per-user home for keys and generated configs.
+func defaultDataDir() string {
+	if d, err := os.UserHomeDir(); err == nil && d != "" {
+		return filepath.Join(d, "FreeVPN")
+	}
+	return "FreeVPN"
+}
+
+// expandPath expands Windows %VAR%, POSIX $VAR/${VAR} and a leading ~.
+//
+// os.ExpandEnv handles $VAR/${VAR} but NOT %VAR% on Windows (verified on
+// Go 1.27/windows: "%APPDATA%/..." stayed literal), which silently produced
+// a directory literally named "%APPDATA%" under the working directory.
 func expandPath(p string) string {
 	if p == "" {
 		return p
 	}
-	expanded := os.ExpandEnv(p)
-	if expanded == p && strings.HasPrefix(p, "~") {
+	p = expandPercentVars(p)
+	p = os.ExpandEnv(p)
+	if strings.HasPrefix(p, "~") {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, p[1:])
 		}
 	}
-	return expanded
+	return p
+}
+
+// expandPercentVars replaces every %VAR% whose environment variable is set.
+func expandPercentVars(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(s, '%')
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		j := strings.IndexByte(s[i+1:], '%')
+		if j < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		j += i + 1
+		name := s[i+1 : j]
+		if v, ok := os.LookupEnv(name); ok && name != "" {
+			b.WriteString(s[:i])
+			b.WriteString(v)
+		} else {
+			b.WriteString(s[:j+1])
+		}
+		s = s[j+1:]
+	}
 }
 
 // LoadOrCreateKey reads the client private key, generating it once on first

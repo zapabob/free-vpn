@@ -149,7 +149,34 @@ gofmt -w .; go build ./...; go vet ./...; go test ./internal/... -count=1
 8. 制御APIの試行回数制限はアカウント作成のみ。トークン総当たり対策は未実装
 9. `e2etmp/` は検証用の一時コード。コミット前に削除が必要
 
-## 次の推奨アクション
+## 実運用で発覚したバグと修正(v0.1.1・同日追記)
+
+**1. `%APPDATA%` が展開されない(ユーザー報告で発覚)**
+- 症状: 鍵/設定が `C:\Windows\System32\%APPDATA%\FreeVPN\` というリテラル名の
+  ディレクトリに作られ、トンネルサービスが見つからない
+- 原因: `os.ExpandEnv` は Windows でも `$VAR`/`${VAR}` のみで、**`%VAR%` を展開しない**
+  (Go 1.27/windows で実証)。CLI側が `cfg.ConfDir` を生のまま使っていた 문제で
+  さらに悪化
+- 修正: `expandPercentVars` を実装し `Config.NormalizePaths()` に集約。
+  CLI も `New()` 後に正規化した設定を使う。未設定時は
+  `<home>/FreeVPN` (Windows では `AppData\Roaming\FreeVPN`) を既定にする
+- 検証: 回帰テスト3件(展開・既定値・绝对path無変更)+ live 再実行で
+  `C:\Users\downl\AppData\Roaming\FreeVPN\` に key/conf が生成されることを確認
+
+**2. 非昇圧時のエラーメッセージが誤解を招く**
+- 旧: `mkdir C:\Program Files\...: Cannot create a file when that file already exists`
+  (実際は権限拒否)
+- 新: `cannot write the WireGuard configurations folder ... (run elevated)`
+
+**3. 実接続で確認できたこと(ユーザー実行・昇圧PowerShell)**
+- `freevpn-client.exe ... connect` → `tunnel established name=freevpn-wg0`
+  (実 wireguard.exe の `/installtunnelservice` 成功・ハンドシェイク確立)
+- 昇圧が必要な操作はこの非管理者シェルからは実行不可
+  (`Start-Process -Verb RunAs` はアフィニティエラー、`schtasks /rl highest` は
+  タスク作成拒否)。ユーザー実行が前提
+
+**残課題**: `C:\Windows\System32\%APPDATA%` というジャンクディレクトリが
+バグで生成されている(削除には管理者権限が必要)
 
 1. Linux VM(VirtualBox等)でノードを動かし、Windowsクライアントから実トンネルを確立。`wg pubkey` 互換性・NAT・転送量レポートを確認
 2. e2etmp を削除し、コミット(新規gitリポジトリ init → GitHub `zapabob/free-vpn` 作成 → push)

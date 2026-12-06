@@ -11,3 +11,6 @@ e2e/freevpn-*-linux
 *.crt
 *.key.pem
 cert/
+
+# junk from the pre-fix %APPDATA% expansion bug
+%APPDATA%/
