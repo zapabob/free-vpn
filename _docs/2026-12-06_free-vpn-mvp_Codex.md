@@ -184,3 +184,33 @@ gofmt -w .; go build ./...; go vet ./...; go test ./internal/... -count=1
 4. 月次quotaリセットと告知
 5. クライアントGUI(タスクトレイ)+ 自動更新
 6. abuse対応ランブックとログ方針の公開文書(THREAT-MODELを叩き台に)
+## 実運用で発覚したバグ2(v0.1.2・同日追記): 「トンネル起動でインターネット不通」
+
+**症状**: トンネルを有効化するとネットが使えなくなる。
+
+**切り分け**(`deploy/troubleshooting.md` に手順を集約):
+
+1. **DNS(主原因)**: クライアントconfの `DNS = 10.7.0.1`(ノードのトンネルgw)を
+   押すが、ノードにDNSサーバーが無い → 名前解決が全滅し「ネットが使えない」状態に。
+   IP直打ちは通る・`nslookup` だけ失敗するのが特徴
+2. ノード側のNAT/forward不完全(FROGの出方向ポート制限等)
+3. ハンドシェイク未確立時のブラックホール(→ v0.1.0 の自動ロールバックで対応済み)
+
+**修正(v0.1.2)**:
+- ノードエージェントに **トンネルDNSフォワーダー** を実装(`internal/node/dnsfwd.go`)。
+  ゲートウェイ(`10.7.0.1:53`)で待ち受け、`/etc/resolv.conf` の上位リゾルバ
+  (不在時は 1.1.1.1)に中継。DNSパケットは解析せず、クエリごとに専用の上流
+  ソケットを使うため応答が別クライアントに渡ることはない
+- クライアントに `doctor` アクションを追加: トンネル状態・ハンドシェイク・
+  **トンネルDNSの実問い合わせ**まで一発で診断
+- `deploy/troubleshooting.md`: 30秒復旧→原因3分類→確認コマンド→doctorの読み方
+
+**実証(Docker・Linuxクライアント)**:
+- ノードログ: `tunnel dns forwarder listening addr=10.7.0.1:53 upstreams=[127.0.0.11:53]`
+- クライアント: `wg-quick up` → handshake `Now` → resolv.conf を 10.7.0.1 に設定 →
+  `getent ahostsv4 example.com` → **104.20.23.154 をトンネルDNS経由で解決成功**
+- 同時に `curl https://ifconfig.me` もトンネル経由で成功(NAT動作)
+
+**発見した周辺課題**: テスト用コンテナに `resolvconf` が無いと wg-quick が
+DNS行を設定できずロールバックする(Linuxクライアント側の注意。Windows の
+WireGuard は自前でDNSを設定するため影響なし)

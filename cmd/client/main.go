@@ -15,7 +15,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zapabob/free-vpn/internal/client"
@@ -116,6 +118,37 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("tunnel=%s active=%t\n%s\n", t.Name, active, transfer)
+	case "doctor":
+		t, err := cli.Register(ctx)
+		if err != nil {
+			slog.Warn("register failed; diagnosing local state only", "err", err)
+		}
+		active := false
+		transfer := ""
+		if t != nil {
+			active, transfer, _ = t.Status(ctx, cfg.WgExe)
+		}
+		fmt.Printf("tunnel=%s active=%t\n%s\n", cfg.TunnelName, active, transfer)
+		// DNS check: the tunnel pushes the node gateway as the resolver. If
+		// nothing answers there, name resolution dies while the tunnel is up
+		// and "the internet stops working" — the classic symptom.
+		dnsServer := dnsFromConf(cfg.TunnelName, cfg.ConfDir)
+		if !active {
+			// The tunnel DNS is only reachable while the tunnel is up.
+			fmt.Printf("dns=%s skipped (tunnel inactive)\n", orNone(dnsServer))
+			break
+		}
+		if dnsServer == "" {
+			fmt.Println("dns=unknown (no generated conf found)")
+			break
+		}
+		out, err := exec.Command("nslookup", "example.com", dnsServer).CombinedOutput()
+		text := strings.TrimSpace(string(out))
+		if err != nil || !strings.Contains(text, "Name:") || !strings.Contains(text, "Address:") {
+			fmt.Printf("dns=%s FAIL: %s\n", dnsServer, text)
+			break
+		}
+		fmt.Printf("dns=%s OK\n", dnsServer)
 	case "usage":
 		used, quota, err := cli.Usage(ctx)
 		if err != nil {
@@ -175,4 +208,27 @@ func hostOnly(endpoint string) string {
 		}
 	}
 	return endpoint
+}
+
+// orNone renders an empty string for display.
+func orNone(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+
+// dnsFromConf reads the DNS server the generated configuration pushes, so
+// doctor can test exactly the resolver the tunnel will use.
+func dnsFromConf(name, confDir string) string {
+	raw, err := os.ReadFile(filepath.Join(confDir, name+".conf"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "DNS =")); strings.HasPrefix(strings.TrimSpace(line), "DNS =") {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }

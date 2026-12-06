@@ -41,6 +41,7 @@ type Config struct {
 	Endpoint   string // public host:port, printed by -keygen for registration
 	Subnet     string // tunnel subnet, printed by -keygen for registration
 	Gateway    string // tunnel gateway inside the subnet, printed by -keygen
+	DNSForward *bool  // run the tunnel DNS forwarder on the gateway (default true)
 	Interval   config.Duration
 	DryRun     bool // render the config but never touch the system
 }
@@ -51,6 +52,12 @@ type Agent struct {
 	log  *slog.Logger
 	priv wgkeys.PrivateKey
 	http *http.Client
+	dns  *dnsForwarder
+}
+
+// dnsForwardEnabled reports whether the tunnel DNS forwarder should run.
+func (c Config) dnsForwardEnabled() bool {
+	return c.DNSForward == nil || *c.DNSForward
 }
 
 // New loads (or creates) the node keypair and builds the agent.
@@ -181,6 +188,11 @@ func (a *Agent) reconcile(ctx context.Context) error {
 	if err := a.ensureInterface(ctx); err != nil {
 		return err
 	}
+	if err := a.ensureDNSForwarder(); err != nil {
+		// DNS is what makes a full-tunnel client usable; without it the
+		// tunnel activates and name resolution dies. Log loudly, don't die.
+		a.log.Error("dns forwarder failed", "err", err)
+	}
 	if err := a.wgSyncconf(ctx, []byte(cfgText)); err != nil {
 		return err
 	}
@@ -267,6 +279,23 @@ func (a *Agent) assignGateway(ctx context.Context) error {
 	if out, err := exec.CommandContext(ctx, "ip", "link", "set", a.cfg.Interface, "up").CombinedOutput(); err != nil {
 		return fmt.Errorf("bring up %s: %w: %s", a.cfg.Interface, err, strings.TrimSpace(string(out)))
 	}
+	return nil
+}
+
+// ensureDNSForwarder starts the tunnel resolver on the gateway address once.
+// Without it, clients pushed "DNS = <gateway>" have nobody to ask and lose
+// name resolution the moment the tunnel activates.
+func (a *Agent) ensureDNSForwarder() error {
+	if a.dns != nil || a.cfg.DryRun || !a.cfg.dnsForwardEnabled() || a.cfg.Gateway == "" {
+		return nil
+	}
+	f, err := startDNSForwarder(net.JoinHostPort(a.cfg.Gateway, "53"))
+	if err != nil {
+		return err
+	}
+	a.dns = f
+	a.log.Info("tunnel dns forwarder listening", "addr", net.JoinHostPort(a.cfg.Gateway, "53"),
+		"upstreams", f.upstreams)
 	return nil
 }
 
