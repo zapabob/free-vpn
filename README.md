@@ -76,11 +76,27 @@ go test ./...        # 全パッケージ
 制御API(全ライフサイクル・quota402・認証失敗・監査)・ノード(conf生成/鍵永続/ピア同期/転送量パース)・
 クライアント(登録・conf生成・権限・usage)。
 
+### 実トンネルend-to-end(Docker)
+
+```bash
+./e2e/run-e2e.sh    # 制御+ノード+クライアントのDocker一式で実トンネルを検証
+```
+
+検証済み(2026-12-06・このマシン):
+
+- **wg互換性**: Go(`crypto/ecdh`)で生成した鍵ペアの公開鍵が、本物の `wg pubkey` と完全一致
+- **実トンネル**: クライアント(コンテナ)→ ノード(コンテナ)で WireGuard ハンドシェイク確立、
+  トラフィック通過、ノードの `wg show transfer` にカウンタ計上
+- **使い切りのループ**: 転送量が制御プレーンの `/v1/account/usage` に集計されることを確認
+- ノードエージェントはwg0インターフェースが無ければ自動作成(`ip link add ... type wireguard`)
+- 出口IPはノードが同一ホストのコンテナのため host IP のまま(差し替わりはVPSノードで確認)
+
 ## 既知の制限(MVP)
 
 - **JSONファイルストア**。全変更で全書換えのため O(n²)。次の一手は `modernc.org/sqlite`(cgoなし)への移行
-- **ノードはLinux + wg-tools前提**(`wg syncconf` / `wg show transfer`)。Windows ノードは未対応
+- **ノードはLinux + wg-tools前提**(`wg syncconf` / `wg show transfer` と `ip`)。Windows ノードは未対応
 - **Windows クライアントのトンネル操作は WireGuard for Windows(wireguard.exe)へのラッパ**。同梱はしない
+- **出口IPの変化は未検証**(ノードが同一ホスト)。VPSノードでの検証が次の一手
 - **キルスイッチは netsh ルール方式**(PoC)。切断時のリーク防止はWireGuard側のファイアウォール機能で将来置き換え
 - **無料quotaの適用は発行時/手動失踏**(時間窓の自動リセットは未実装)
 - **クライアントGUIなし**(CLI)。タスクトレイは次のマイルストーン
@@ -88,7 +104,7 @@ go test ./...        # 全パッケージ
 ## 次のマイルストーン
 
 1. SQLiteストア移行(現代の `modernc.org/sqlite`)
-2. Linux VMを使ったend-to-end統合テスト(制御+ノード+実トンネル)
+2. VPSノードでの出口IP変化・NAT・実接続の検証(Docker E2Eで足場は完成)
 3. クライアントGUI(タスクトレイ)+ 自動更新確認
 4. 無料quotaの期間リセット(月次)と告知
 5. abuse 対応ランブックとログ方針の公開文書

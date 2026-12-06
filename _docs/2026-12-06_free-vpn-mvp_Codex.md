@@ -111,6 +111,32 @@ gofmt -w .; go build ./...; go vet ./...; go test ./internal/... -count=1
 9. curl の schannel は自己署名CAの失効状態を確認できず失敗 → `--ssl-no-revoke` で接続(Go実装はCA検証で成功)
 10. **運用ミス(自戒)**: 検証中に dataFile と control の config パスを同一にしたため、ストアがconfigを上書き。→ 分離。検証用一時物は全削除済み
 
+### Docker実トンネルE2E(e2e/run-e2e.sh・全て実証)
+
+構成: control / node / client の3Dockerコンテナ(node・client は privileged)。
+
+1. **wg互換性**: Go(`crypto/ecdh`)生成のノード鍵ペア公開鍵 == 本物の `wg pubkey` 出力。
+   `aMpq5/lD+2Vezxgpau8W8WeErQuga1ObX8l4OBcLwSk=` で完全一致
+2. **実トンネル**: クライアント `wg-quick up wg0` → `latest handshake: 8 seconds ago` でハンドシェイク確立。
+   トンネル経由で `curl https://ifconfig.me` が成功(トラフィック通過)
+3. **NAT/使用量**: ノードの `wg show transfer` = received 2.58KiB / sent 7.30KiB を計上し、
+   制御プレーンの `/v1/account/usage` に `usedBytes=10112` として集計されることを確認
+4. **インターフェース自動作成**: `wg syncconf` は既存デバイスが必要で、未作成だと
+   "Unable to retrieve current interface configuration: No such device" で失敗。
+   → エージェントが `ip link add <iface> type wireguard` + gatewayアドレス割当 + up を実行するよう修正
+5. **発見・修正したバグ(今回)**:
+   - 設定の `"interval": "20s"` を `time.Duration`(int64)にJSON展開できず起動失敗
+     → `internal/config.Duration`(文字列/数値の両方を受け付ける)を追加
+   - 上記4のインターフェース未作成
+6. **TLS]: 証明書SANは `DNS:control,IP:127.0.0.1` を明示(Dockerのnetwork alias・IPの両方で接続確認)
+7. 出口IPは同一ホストNATのため host IP のまま。**出口の差し替わりはVPSノードで未検証**(次の一手)
+
+## 実行コマンド(追記)
+
+```bash
+./e2e/run-e2e.sh    # Docker E2E(要 Docker)
+```
+
 ## 残留リスク
 
 1. **実トンネル未検証**: 本マシンにWireGuardノード(Linuxwg)がないため、`wg syncconf`/NAT/実際の接続は未実施。keygenのwg互換性はライブで未確認(`wg pubkey` との一致比較はLinux VMで後日)

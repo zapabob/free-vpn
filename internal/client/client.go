@@ -20,20 +20,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zapabob/free-vpn/internal/config"
 	"github.com/zapabob/free-vpn/internal/tlsutil"
 	"github.com/zapabob/free-vpn/internal/wgkeys"
 )
 
 // Config is the client configuration.
 type Config struct {
-	ControlURL  string // e.g. https://control.example.com:8443
-	CACert      string // optional: PEM bundle to pin the control certificate
-	Token       string // account bearer token
-	Node        string // node name to connect to
-	KeyFile     string // where the client private key is kept (0600)
-	ConfDir     string // directory for the generated wg-quick config
-	TunnelName  string // tunnel/service name (defaults to "freevpn-<node>")
-	HTTPTimeout time.Duration
+	ControlURL  string          // e.g. https://control.example.com:8443
+	CACert      string          // optional: PEM bundle to pin the control certificate
+	Token       string          // account bearer token
+	Node        string          // node name to connect to
+	KeyFile     string          // where the client private key is kept (0600)
+	ConfDir     string          // directory for the generated wg-quick config
+	TunnelName  string          // tunnel/service name (defaults to "freevpn-<node>")
+	HTTPTimeout config.Duration // "15s" style
 }
 
 // Tunnel is everything needed to write a wg-quick configuration.
@@ -73,10 +74,10 @@ func New(cfg Config) (*Client, error) {
 	if cfg.TunnelName == "" {
 		cfg.TunnelName = "freevpn-" + cfg.Node
 	}
-	if cfg.HTTPTimeout <= 0 {
-		cfg.HTTPTimeout = 15 * time.Second
+	if cfg.HTTPTimeout.D() <= 0 {
+		cfg.HTTPTimeout = config.Duration(15 * time.Second)
 	}
-	hc, err := tlsutil.HTTPClient(cfg.CACert, cfg.HTTPTimeout)
+	hc, err := tlsutil.HTTPClient(cfg.CACert, cfg.HTTPTimeout.D())
 	if err != nil {
 		return nil, err
 	}

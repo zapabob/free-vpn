@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zapabob/free-vpn/internal/config"
 	"github.com/zapabob/free-vpn/internal/tlsutil"
 	"github.com/zapabob/free-vpn/internal/wgkeys"
 )
@@ -39,7 +41,7 @@ type Config struct {
 	Endpoint   string // public host:port, printed by -keygen for registration
 	Subnet     string // tunnel subnet, printed by -keygen for registration
 	Gateway    string // tunnel gateway inside the subnet, printed by -keygen
-	Interval   time.Duration
+	Interval   config.Duration
 	DryRun     bool // render the config but never touch the system
 }
 
@@ -62,8 +64,8 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if cfg.WGBin == "" {
 		cfg.WGBin = "wg"
 	}
-	if cfg.Interval <= 0 {
-		cfg.Interval = 30 * time.Second
+	if cfg.Interval.D() <= 0 {
+		cfg.Interval = config.Duration(30 * time.Second)
 	}
 	a := &Agent{cfg: cfg, log: log}
 	if err := a.loadOrCreateKey(); err != nil {
@@ -135,7 +137,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.reconcile(ctx); err != nil {
 		a.log.Warn("reconcile failed", "err", err)
 	}
-	t := time.NewTicker(a.cfg.Interval)
+	t := time.NewTicker(a.cfg.Interval.D())
 	defer t.Stop()
 	for {
 		select {
@@ -176,6 +178,9 @@ func (a *Agent) reconcile(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, cfgText)
 		return nil
 	}
+	if err := a.ensureInterface(ctx); err != nil {
+		return err
+	}
 	if err := a.wgSyncconf(ctx, []byte(cfgText)); err != nil {
 		return err
 	}
@@ -200,6 +205,36 @@ func (a *Agent) renderConfig(peers []peer) (string, error) {
 		b.WriteString("\n")
 	}
 	return b.String(), nil
+}
+
+// ensureInterface creates the WireGuard interface when it does not exist and
+// assigns the configured tunnel gateway address. `wg syncconf` requires an
+// existing device, and requiring an operator to pre-create it made a fresh
+// node fail with "No such device" in the live integration run.
+func (a *Agent) ensureInterface(ctx context.Context) error {
+	if out, err := exec.CommandContext(ctx, "ip", "link", "show", a.cfg.Interface).CombinedOutput(); err == nil {
+		_ = out
+		return nil
+	}
+	if out, err := exec.CommandContext(ctx, "ip", "link", "add", a.cfg.Interface, "type", "wireguard").CombinedOutput(); err != nil {
+		return fmt.Errorf("create %s: %w: %s", a.cfg.Interface, err, strings.TrimSpace(string(out)))
+	}
+	if a.cfg.Gateway != "" {
+		_, netw, err := net.ParseCIDR(a.cfg.Subnet)
+		if err != nil {
+			return fmt.Errorf("subnet %q: %w", a.cfg.Subnet, err)
+		}
+		ones, _ := netw.Mask.Size()
+		addr := fmt.Sprintf("%s/%d", a.cfg.Gateway, ones)
+		if out, err := exec.CommandContext(ctx, "ip", "address", "add", addr, "dev", a.cfg.Interface).CombinedOutput(); err != nil {
+			return fmt.Errorf("assign %s: %w: %s", addr, err, strings.TrimSpace(string(out)))
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "ip", "link", "set", a.cfg.Interface, "up").CombinedOutput(); err != nil {
+		return fmt.Errorf("bring up %s: %w: %s", a.cfg.Interface, err, strings.TrimSpace(string(out)))
+	}
+	a.log.Info("created wireguard interface", "iface", a.cfg.Interface, "gateway", a.cfg.Gateway)
+	return nil
 }
 
 // wgSyncconf pipes the configuration into wg syncconf.
