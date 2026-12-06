@@ -1,0 +1,11 @@
+# build artifacts
+/freevpn-*
+*.exe
+*.tmp
+
+# local data (never commit account data or keys)
+/data/
+*.key
+*.crt
+*.key.pem
+cert/

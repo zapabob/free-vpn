@@ -1,0 +1,11 @@
+{
+  "listen": "0.0.0.0:8443",
+  "certFile": "cert/server.crt",
+  "keyFile": "cert/server.key",
+  "dataFile": "data/control.json",
+  "defaultQuota": 53687091200,
+  "adminTokens": [
+    "REPLACE-WITH-A-LONG-RANDOM-ADMIN-TOKEN"
+  ],
+  "publicUrl": "https://control.example.com:8443"
+}

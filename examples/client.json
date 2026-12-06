@@ -1,0 +1,10 @@
+{
+  "controlUrl": "https://control.example.com:8443",
+  "caCert": "cert/ca.crt",
+  "token": "REPLACE-WITH-THE-ACCOUNT-TOKEN-SHOWN-ONCE-AT-SIGNUP",
+  "node": "wg0",
+  "keyFile": "%APPDATA%/FreeVPN/wg0.key",
+  "confDir": "%APPDATA%/FreeVPN/conf",
+  "tunnelName": "freevpn-wg0",
+  "wgExe": "C:\\Program Files\\WireGuard\\wg.exe"
+}

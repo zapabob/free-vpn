@@ -1,0 +1,14 @@
+{
+  "controlUrl": "https://control.example.com:8443",
+  "caCert": "cert/ca.crt",
+  "name": "wg0",
+  "token": "REPLACE-WITH-THE-NODE-AGENT-TOKEN-FROM-REGISTRATION",
+  "interface": "wg0",
+  "keyFile": "data/node.key",
+  "wgBin": "wg",
+  "port": 51820,
+  "endpoint": "vpn.example.com:51820",
+  "subnet": "10.7.0.0/24",
+  "gateway": "10.7.0.1",
+  "interval": "30s"
+}
