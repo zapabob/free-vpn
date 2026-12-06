@@ -214,3 +214,20 @@ gofmt -w .; go build ./...; go vet ./...; go test ./internal/... -count=1
 **発見した周辺課題**: テスト用コンテナに `resolvconf` が無いと wg-quick が
 DNS行を設定できずロールバックする(Linuxクライアント側の注意。Windows の
 WireGuard は自前でDNSを設定するため影響なし)
+
+## スピード実測(v0.1.2時点・deploy/throughput.md に同値)
+
+同一ファイル(11,189,519B)を各経路で測定:
+
+| 経路 | 速度 |
+|---|---|
+| Windows ホスト直接 | 5.40 MB/s |
+| WSL2 直接 | 2.2〜4.8 MB/s |
+| Docker コンテナ直接 | 1.73 MB/s(Docker userland NAT で約3倍損失) |
+| トンネル経由(Dockerノード) | 1.40 MB/s(実ハンドシェイク+実転送。中継コスト約2割) |
+| トンネル経由(WSL2ノード) | 測定不能(WSL の wg-quick は ip rule 未サポートで既定経路を奪えず) |
+
+**結論**: 「遅い」の主因は(1)ノードが同一マシンのDocker=userland NAT の遠回り,
+(2)回線自体が上限(5.4MB/s)。WireGuard の中継オーバーヘッド自体は約2割。
+速度が目的なら dualnic-bond(2NIC分割)の守備であり、free-vpn は匿名/出口の道具。
+ノードは Docker でなく WSL2 ネイティブ or VPS に載せるべき。
