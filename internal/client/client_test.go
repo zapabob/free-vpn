@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // nil2ctx is a background context helper for the portable tests.
@@ -170,6 +171,28 @@ func TestUsage(t *testing.T) {
 	}
 	if used != 1024 || quota != 53687091200 {
 		t.Fatalf("usage=%d quota=%d", used, quota)
+	}
+}
+
+func TestWithAllowedIPsOverride(t *testing.T) {
+	tun := &Tunnel{AllowedIPs: []string{"0.0.0.0/0"}}
+	tun.WithAllowedIPs([]string{"10.0.0.0/8"})
+	if len(tun.AllowedIPs) != 1 || tun.AllowedIPs[0] != "10.0.0.0/8" {
+		t.Fatalf("override must replace the list: %v", tun.AllowedIPs)
+	}
+	tun.WithAllowedIPs(nil)
+	if len(tun.AllowedIPs) != 1 {
+		t.Fatal("an empty override must keep the existing list")
+	}
+}
+
+// Without wg.exe the handshake cannot be observed; the caller must not roll
+// back just because the optional tool is missing.
+func TestWaitForHandshakeWithoutWgExe(t *testing.T) {
+	tun := &Tunnel{Name: "any"}
+	ok, err := tun.WaitForHandshake(nil2ctx(), "", 100*time.Millisecond)
+	if err != nil || !ok {
+		t.Fatalf("without wg.exe the check must pass through, got ok=%t err=%v", ok, err)
 	}
 }
 

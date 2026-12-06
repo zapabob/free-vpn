@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,8 +35,13 @@ type Config struct {
 	KeyFile     string          // where the client private key is kept (0600)
 	ConfDir     string          // directory for the generated wg-quick config
 	TunnelName  string          // tunnel/service name (defaults to "freevpn-<node>")
+	WgExe       string          // wg.exe for handshake/transfer queries
 	HTTPTimeout config.Duration // "15s" style
 }
+
+// DefaultHandshakeWait is how long connect waits for the first WireGuard
+// handshake before rolling the tunnel back.
+const DefaultHandshakeWait = 20 * time.Second
 
 // Tunnel is everything needed to write a wg-quick configuration.
 type Tunnel struct {
@@ -200,6 +206,50 @@ func orDefault(v []string, d string) []string {
 		return []string{d}
 	}
 	return v
+}
+
+// AllowedIPs overrides the peer's AllowedIPs. Full-tunnel VPN uses
+// 0.0.0.0/0; a narrower list keeps the system default route intact, which
+// matters when the node is unreliable. Empty means "use what the control
+// plane issued".
+func (t *Tunnel) WithAllowedIPs(cidrs []string) *Tunnel {
+	if len(cidrs) > 0 {
+		t.AllowedIPs = cidrs
+	}
+	return t
+}
+
+// WaitForHandshake polls the installed tunnel until the first handshake is
+// observed or timeout elapses. A tunnel that installs but never handshakes
+// has already taken over the default route (AllowedIPs 0.0.0.0/0), which
+// black-holes the user's internet; the caller must roll back in that case.
+func (t *Tunnel) WaitForHandshake(ctx context.Context, wgExe string, timeout time.Duration) (bool, error) {
+	if wgExe == "" {
+		// Without wg.exe we cannot observe the handshake; assume success so
+		// the install is not rolled back for a missing optional tool.
+		return true, nil
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		out, err := exec.CommandContext(ctx, wgExe, "show", t.Name).CombinedOutput()
+		if err == nil {
+			text := string(out)
+			// "latest handshake: 12 seconds ago" means the tunnel is live;
+			// its absence means no successful handshake yet.
+			if strings.Contains(text, "latest handshake") && !strings.Contains(text, "latest handshake: (none)") {
+				return true, nil
+			}
+			if strings.Contains(text, "transfer:") && !strings.Contains(text, "transfer: 0 B received, 0 B sent") {
+				return true, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return false, nil
 }
 
 // Revoke asks the control plane to drop this tunnel's peer.

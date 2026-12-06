@@ -2,6 +2,8 @@
 /freevpn-*
 *.exe
 *.tmp
+# linux cross-build binaries for the docker E2E
+e2e/freevpn-*-linux
 
 # local data (never commit account data or keys)
 /data/

@@ -1,0 +1,20 @@
+{
+  // wrangler 設定: Worker(入口) + Container(freevpn-control)
+  // デプロイ: cd deploy/cloudflare && npx wrangler deploy
+  "name": "freevpn-control",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "FreeVpnControl",
+      "image": "./Dockerfile",
+      // 単一インスタンスに固定: JSONストアは単一writer前提(後述)
+      "instance_type": "lite",
+      "configuration": {
+        "schedulingPolicy": "durable_object",
+        "disk": { "size_mb": 1024 }
+      }
+    }
+  ]
+}

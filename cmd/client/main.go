@@ -19,11 +19,13 @@ import (
 	"time"
 
 	"github.com/zapabob/free-vpn/internal/client"
+	"github.com/zapabob/free-vpn/internal/config"
 )
 
 type cliConfig struct {
 	client.Config
-	WgExe string `json:"wgExe"` // wg.exe for transfer counters (optional)
+	AllowedIPs       []string        `json:"allowedIps"`       // override the peer AllowedIPs
+	HandshakeTimeout config.Duration `json:"handshakeTimeout"` // wait before rollback (default 20s)
 }
 
 func main() {
@@ -62,6 +64,12 @@ func main() {
 			slog.Error("register failed", "err", err)
 			os.Exit(1)
 		}
+		if len(cfg.AllowedIPs) > 0 {
+			// 既定(0.0.0.0/0)はトンネルが既定経路を奪う。狭い値を指定すると
+			// スプリット構成になり、ノード障害でネットが全部止まる事故を避けられる。
+			t.AllowedIPs = cfg.AllowedIPs
+			slog.Info("allowing only", "ips", cfg.AllowedIPs)
+		}
 		confPath, err := t.WriteConf(cfg.ConfDir)
 		if err != nil {
 			slog.Error("write config failed", "err", err)
@@ -73,7 +81,25 @@ func main() {
 				"hint", "run elevated; WireGuard for Windows must be installed")
 			os.Exit(1)
 		}
-		slog.Info("tunnel installed", "name", t.Name)
+		// ハンドシェイクを待てなければロールバックする。0.0.0.0/0 のトンネルは
+		// 有効化された時点で既定経路を奪うため、ノードが死んでいる状態で放置すると
+		// ユーザーのインターネットが全面不通になる。
+		wait := cfg.HandshakeTimeout.D()
+		if wait <= 0 {
+			wait = client.DefaultHandshakeWait
+		}
+		ok, err := t.WaitForHandshake(ctx, cfg.WgExe, wait)
+		if err != nil {
+			slog.Warn("handshake check failed", "err", err)
+		}
+		if !ok {
+			slog.Error("tunnel did not establish a handshake; rolling back",
+				"name", t.Name, "waited", wait,
+				"hint", "is the node agent running and the endpoint reachable?")
+			_ = t.UninstallTunnel()
+			os.Exit(2)
+		}
+		slog.Info("tunnel established", "name", t.Name)
 	case "status":
 		t, err := cli.Register(ctx)
 		if err != nil {

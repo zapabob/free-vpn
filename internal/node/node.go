@@ -211,14 +211,48 @@ func (a *Agent) renderConfig(peers []peer) (string, error) {
 // assigns the configured tunnel gateway address. `wg syncconf` requires an
 // existing device, and requiring an operator to pre-create it made a fresh
 // node fail with "No such device" in the live integration run.
+//
+// Containers/VM hosts without the WireGuard kernel module (unprivileged LXC
+// as used by some free tiers) cannot create a kernel wireguard device; there
+// we fall back to the userspace implementation wireguard-go, which exposes
+// the same netdev to wg(8).
 func (a *Agent) ensureInterface(ctx context.Context) error {
 	if out, err := exec.CommandContext(ctx, "ip", "link", "show", a.cfg.Interface).CombinedOutput(); err == nil {
 		_ = out
 		return nil
 	}
-	if out, err := exec.CommandContext(ctx, "ip", "link", "add", a.cfg.Interface, "type", "wireguard").CombinedOutput(); err != nil {
-		return fmt.Errorf("create %s: %w: %s", a.cfg.Interface, err, strings.TrimSpace(string(out)))
+	if out, err := exec.CommandContext(ctx, "ip", "link", "add", a.cfg.Interface, "type", "wireguard").CombinedOutput(); err == nil {
+		if err := a.assignGateway(ctx); err != nil {
+			return err
+		}
+		a.log.Info("created wireguard interface (kernel)", "iface", a.cfg.Interface, "gateway", a.cfg.Gateway)
+		return nil
+	} else {
+		userspace := strings.TrimSpace(string(out))
+		a.log.Warn("kernel wireguard device unavailable; trying wireguard-go",
+			"iface", a.cfg.Interface, "err", userspace)
+		if err := exec.Command("wireguard-go", a.cfg.Interface).Start(); err != nil {
+			return fmt.Errorf("create %s: kernel wireguard failed and wireguard-go is not on PATH; "+
+				"install wireguard-go (apt install wireguard-go, or build golang.zx2c4.com/wireguard/wireguard-go) "+
+				"place it in /usr/local/bin: %w", a.cfg.Interface, err)
+		}
+		// wait for the netdev to appear
+		for i := 0; i < 20; i++ {
+			if _, err := exec.CommandContext(ctx, "ip", "link", "show", a.cfg.Interface).CombinedOutput(); err == nil {
+				if err := a.assignGateway(ctx); err != nil {
+					return err
+				}
+				a.log.Info("created wireguard interface (userspace)", "iface", a.cfg.Interface, "gateway", a.cfg.Gateway)
+				return nil
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		return fmt.Errorf("wireguard-go did not create %s", a.cfg.Interface)
 	}
+}
+
+// assignGateway gives the interface its tunnel address and brings it up.
+func (a *Agent) assignGateway(ctx context.Context) error {
 	if a.cfg.Gateway != "" {
 		_, netw, err := net.ParseCIDR(a.cfg.Subnet)
 		if err != nil {
@@ -233,7 +267,6 @@ func (a *Agent) ensureInterface(ctx context.Context) error {
 	if out, err := exec.CommandContext(ctx, "ip", "link", "set", a.cfg.Interface, "up").CombinedOutput(); err != nil {
 		return fmt.Errorf("bring up %s: %w: %s", a.cfg.Interface, err, strings.TrimSpace(string(out)))
 	}
-	a.log.Info("created wireguard interface", "iface", a.cfg.Interface, "gateway", a.cfg.Gateway)
 	return nil
 }
 
