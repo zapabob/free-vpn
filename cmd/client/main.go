@@ -157,7 +157,9 @@ func main() {
 		}
 		fmt.Printf("used=%d quota=%d remaining=%d\n", used, quota, quota-used)
 	case "disconnect":
-		t := &client.Tunnel{Name: cfg.TunnelName, Node: cfg.Node}
+		// The config often omits tunnelName; connect derives it from the
+		// node, so disconnect must derive the same name or it targets "".
+		t := &client.Tunnel{Name: cfg.TunnelNameOrDefault(), Node: cfg.Node}
 		if err := t.UninstallTunnel(); err != nil {
 			slog.Error("uninstall failed", "err", err)
 			os.Exit(1)

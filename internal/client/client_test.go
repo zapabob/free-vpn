@@ -215,3 +215,24 @@ func TestNewValidates(t *testing.T) {
 		t.Fatal("defaults must be filled in")
 	}
 }
+
+// connect and disconnect must agree on the interface name even when the
+// config omits tunnelName: disconnect used to pass "" to wg-quick down.
+func TestTunnelNameDefaultMatchesNew(t *testing.T) {
+	cfg := Config{ControlURL: "https://x", Token: "t", Node: "wg0", KeyFile: "k", ConfDir: "c"}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.TunnelNameOrDefault(), c.cfg.TunnelName; got != want {
+		t.Fatalf("disconnect would target %q but connect used %q", got, want)
+	}
+	if cfg.TunnelNameOrDefault() != "freevpn-wg0" {
+		t.Fatalf("unexpected default: %q", cfg.TunnelNameOrDefault())
+	}
+	explicit := cfg
+	explicit.TunnelName = "custom"
+	if explicit.TunnelNameOrDefault() != "custom" {
+		t.Fatal("an explicit name must win")
+	}
+}

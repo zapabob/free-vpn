@@ -77,7 +77,7 @@ func New(cfg Config) (*Client, error) {
 		return nil, errors.New("client: confDir is required")
 	}
 	if cfg.TunnelName == "" {
-		cfg.TunnelName = "freevpn-" + cfg.Node
+		cfg.TunnelName = cfg.TunnelNameOrDefault()
 	}
 	if cfg.HTTPTimeout.D() <= 0 {
 		cfg.HTTPTimeout = config.Duration(15 * time.Second)
@@ -87,6 +87,16 @@ func New(cfg Config) (*Client, error) {
 		return nil, err
 	}
 	return &Client{cfg: cfg, http: hc}, nil
+}
+
+// TunnelNameOrDefault returns the tunnel name connect actually uses, so
+// disconnect/status target the same interface even when the config leaves it
+// empty (the default is derived from the node name).
+func (c Config) TunnelNameOrDefault() string {
+	if c.TunnelName != "" {
+		return c.TunnelName
+	}
+	return "freevpn-" + c.Node
 }
 
 // NormalizePaths expands environment variables in the path fields and fills

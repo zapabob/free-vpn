@@ -68,8 +68,31 @@ func endpointChanged(cfgEndpoint, echoIP string) bool {
 	return host != echoIP
 }
 
+// endpointIsOverlay reports whether the configured endpoint is a deliberate
+// overlay address (Tailscale, LAN, loopback) rather than a home line's public
+// IP. Overwriting such an endpoint with the public IP breaks reachability:
+// the overlay works without port forwarding, the public IP does not.
+func endpointIsOverlay(cfgEndpoint string) bool {
+	host, _, err := net.SplitHostPort(cfgEndpoint)
+	if err != nil {
+		return false
+	}
+	if net.ParseIP(host) == nil {
+		return false // DNS name: the DDNS watcher may keep tracking it
+	}
+	return !isRoutablePublic(host)
+}
+
 // watchEndpoint re-registers the endpoint whenever the public IP changes.
 func (a *Agent) watchEndpoint(ctx context.Context) {
+	// An overlay endpoint (Tailscale/private) is owned by whoever configured
+	// it. Replacing it with the public IP makes clients dial an address that
+	// has no port forward, which showed up as a 20s handshake timeout.
+	if endpointIsOverlay(a.cfg.Endpoint) {
+		a.log.Info("endpoint is an overlay address; DDNS watcher disabled",
+			"endpoint", a.cfg.Endpoint)
+		return
+	}
 	t := time.NewTicker(endpointCheckEvery)
 	defer t.Stop()
 	run := func() {

@@ -41,6 +41,8 @@ docker run -d --name ts-node --privileged --sysctl net.ipv4.ip_forward=1 `
 ```
 
 `/v1/node/endpoint`(node token)で自宅IPが変わったら自動更新されます(DDNS watcher, 5分毎)。
+ただし endpoint が Tailscale IP などの overlay アドレスの場合は watcher は無効です
+(公開IPで上書きすると、ポート転送のない経路にクライアントが向いて 20 秒タイムアウトになります)。
 
 ### 3. クライアント(MuseAI側のcloud VM)
 

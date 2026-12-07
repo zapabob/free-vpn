@@ -30,3 +30,25 @@ func TestEndpointChanged(t *testing.T) {
 		t.Error("an unparsable endpoint must not report a change")
 	}
 }
+
+func TestEndpointIsOverlay(t *testing.T) {
+	for _, yes := range []string{
+		"100.91.183.75:51820", // Tailscale (CGNAT)
+		"192.168.1.5:51820",
+		"10.0.0.9:51820",
+		"127.0.0.1:51820",
+	} {
+		if !endpointIsOverlay(yes) {
+			t.Errorf("%s is a deliberate overlay address; DDNS must not overwrite it", yes)
+		}
+	}
+	for _, no := range []string{
+		"153.243.212.135:51820", // a home line's public IP
+		"vpn.example.com:51820", // DNS name: DDNS may keep tracking it
+		"no-port",
+	} {
+		if endpointIsOverlay(no) {
+			t.Errorf("%s must stay owned by the DDNS watcher", no)
+		}
+	}
+}

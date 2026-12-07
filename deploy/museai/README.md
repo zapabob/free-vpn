@@ -47,7 +47,7 @@ node 側(default ON)と クライアント側の二段構えです:
 | **peer毎の帯域上限** | node の tc(HTB) `PeerRateMbps` | AIが回線を食べ潰さない |
 | **キルスイッチ** | クライアントの iptables: tunnel iface + endpoint + lo 以外 DROP | トンネルが落ちたら漏らさない |
 | **従量クォータ** | control の `quotaBytes` | 発行時に上限超過を拒否 |
-| **IP変動対応** | node の DDNS watcher(5分毎) | 自宅IPが変わっても endpoint を自動更新 |
+| **IP変動対応** | node の DDNS watcher(5分毎、公開IP endpoint のときのみ) | 自宅IPが変わっても endpoint を自動更新 |
 
 ※ レート制限・ポート許可リストは **node 側で有効**にするのが確実です(クライアントは信用しない)。
 

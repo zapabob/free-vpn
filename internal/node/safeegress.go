@@ -36,7 +36,9 @@ var privateRanges = []string{
 
 // isolationRules returns the iptables FORWARD rules that keep tunnel peers
 // out of private space. They are inserted at the top of FORWARD so later
-// permissive rules cannot re-open the LAN.
+// permissive rules cannot re-open the LAN. Each rule is a complete command
+// line: the exec layer runs fields[0] as the binary, so omitting "iptables"
+// made every rule fail with `exec: "-I": executable file not found`.
 func isolationRules(iface, lanSubnet string) []string {
 	var out []string
 	dsts := append([]string{}, privateRanges...)
@@ -44,29 +46,38 @@ func isolationRules(iface, lanSubnet string) []string {
 		dsts = append(dsts, lanSubnet)
 	}
 	for _, d := range dsts {
-		out = append(out, fmt.Sprintf("-I FORWARD -i %s -d %s -j DROP", iface, d))
+		out = append(out, fmt.Sprintf("iptables -I FORWARD -i %s -d %s -j DROP", iface, d))
 	}
 	return out
 }
 
-// peerRateRules builds the tc shaping rules for one peer's tunnel address.
-// The rate is in mbit; 0 disables shaping entirely.
-func peerRateRules(iface, peerAddr string, mbit int) []string {
-	if mbit <= 0 || peerAddr == "" {
-		return nil
-	}
-	// HTB with one class per peer, matched on the peer's /32.
+// rootRateRules creates the HTB root qdisc and the unshaped default class.
+// replace (not add) keeps reconciliation idempotent: the agent re-applies
+// every cycle and `add` fails with an exclusivity error after the first run.
+func rootRateRules(iface string) []string {
 	return []string{
-		fmt.Sprintf("qdisc add dev %s root handle 1: htb default 99", iface),
-		fmt.Sprintf("class add dev %s parent 1: classid 1:99 htb rate 10000mbit", iface),
-		fmt.Sprintf("class add dev %s parent 1: classid 1:10 htb rate %dmbit ceil %dmbit", iface, mbit, mbit),
-		fmt.Sprintf("filter add dev %s protocol ip parent 1:0 prio 1 u32 match ip dst %s flowid 1:10", iface, peerAddr),
+		fmt.Sprintf("tc qdisc replace dev %s root handle 1: htb default 99", iface),
+		fmt.Sprintf("tc class replace dev %s parent 1: classid 1:99 htb rate 10000mbit", iface),
 	}
 }
 
-// apply runs a rule list through iptables/tc. Missing tools are a warning,
-// not a fatal error: the node still works, just unguarded.
-func (a *Agent) apply(rules []string) {
+// peerRateRules builds the tc shaping rules for one peer's tunnel address.
+// classID must be unique per peer: sharing one class would cap the sum of all
+// peers instead of each peer. The rate is in mbit; 0 disables shaping.
+func peerRateRules(iface, peerAddr string, mbit, classID int) []string {
+	if mbit <= 0 || peerAddr == "" || classID <= 0 {
+		return nil
+	}
+	return []string{
+		fmt.Sprintf("tc class replace dev %s parent 1: classid 1:%d htb rate %dmbit ceil %dmbit", iface, classID, mbit, mbit),
+		fmt.Sprintf("tc filter replace dev %s protocol ip parent 1:0 prio 1 u32 match ip dst %s flowid 1:%d", iface, peerAddr, classID),
+	}
+}
+
+// apply runs a rule list through iptables/tc and returns the failure count.
+// Missing tools are a warning, not a fatal error: the node still works, just
+// unguarded. The caller must not claim isolation when this returns failures.
+func (a *Agent) apply(rules []string) (failed int) {
 	for _, r := range rules {
 		f := strings.Fields(r)
 		if len(f) == 0 {
@@ -74,9 +85,14 @@ func (a *Agent) apply(rules []string) {
 		}
 		cmd := exec.Command(f[0], f[1:]...)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			a.log.Warn("safe-egress rule failed", "rule", r, "err", strings.TrimSpace(string(out)))
+			failed++
+			// Keep both: err carries the exit status, out carries the
+			// tool's own message (often empty for tc/iptables failures).
+			a.log.Warn("safe-egress rule failed", "rule", r, "err", err,
+				"output", strings.TrimSpace(string(out)))
 		}
 	}
+	return failed
 }
 
 // ensureSafeEgress installs isolation once (idempotent) and per-peer pacing
@@ -87,21 +103,24 @@ func (a *Agent) ensureSafeEgress() {
 	}
 	a.safeOnce.Do(func() {
 		rules := isolationRules(a.cfg.Interface, a.lanSubnet())
-		a.apply(rules)
-		if len(rules) > 0 {
+		if failed := a.apply(rules); failed > 0 {
+			a.log.Error("safe egress: LAN isolation incomplete",
+				"failed", failed, "total", len(rules))
+		} else if len(rules) > 0 {
 			a.log.Info("safe egress: tunnel peers isolated from private space",
 				"iface", a.cfg.Interface, "lan", a.lanSubnet(), "rules", len(rules))
 		}
 	})
+	if a.cfg.PeerRateMbps <= 0 {
+		return
+	}
 	a.paceOnce.Do(func() {
-		if a.cfg.PeerRateMbps > 0 {
-			a.apply(peerRateRules(a.cfg.Interface, "", a.cfg.PeerRateMbps))
-		}
+		a.apply(rootRateRules(a.cfg.Interface))
 	})
-	if a.cfg.PeerRateMbps > 0 {
-		for _, p := range a.lastPeers {
-			a.apply(peerRateRules(a.cfg.Interface, strings.SplitN(p.Address, "/", 2)[0], a.cfg.PeerRateMbps))
-		}
+	for i, p := range a.lastPeers {
+		// Unique class per peer, otherwise the peers share one ceiling.
+		classID := 10 + i
+		a.apply(peerRateRules(a.cfg.Interface, strings.SplitN(p.Address, "/", 2)[0], a.cfg.PeerRateMbps, classID))
 	}
 }
 
