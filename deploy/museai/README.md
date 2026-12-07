@@ -68,7 +68,7 @@ sudo bash deploy/museai/monitor.sh
    **自宅回線がBANされます**。node 側の `PeerRateMbps` と control の quota を必ず設定
 2. **静止IPではない**: 回線のIPは変わります。node の DDNS watcher が追従しますが、
    ルーターのポート転送は固定しておくこと
-3. **600Mbps光でも上りは別**: ダウンロード600Mbpsでも上りが100Mbpsなら、
+3. **1000Mbps光でも上りは別**: ダウンロード1000Mbpsでも上りが100Mbpsなら、
    MuseAI のアップロード(見せる側)は100Mbpsが上限
 4. **node は自宅LANと分離**できるなら別マシン/VPSへ。LAN分離ruleは必須です
 

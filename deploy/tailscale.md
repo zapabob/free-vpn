@@ -35,7 +35,7 @@ tailscale cert --cert-file ts.crt --key-file ts.key <magicdns>
 ```powershell
 $tsip = tailscale ip -4      # 例 100.91.183.75
 # node.json: controlUrl=https://<magicdns>:18798, caCert="" (Tailscale証明書はシステムCAでverify可),
-#            endpoint=$tsip:51820, peerRateMbps=200
+#            endpoint=$tsip:51820, peerRateMbps=500
 docker run -d --name ts-node --privileged --sysctl net.ipv4.ip_forward=1 `
   -p "$tsip`:51820:51820/udp" -v ./data:/data freevpn-node-image
 ```
@@ -68,7 +68,7 @@ sudo systemctl enable --now freevpn-museai
 | クライアント(from a privileged container) | `tunnel established` / `latest handshake: Now` / transfer カウンタ増加 |
 | 出口IP | ノードが同一ホストのコンテナのため **host IP と同じ**(=VPS/別マシンに置けばその回線のIP) |
 | safe egress | `tunnel peers isolated from private space iface=wg0 lan=10.99.0.0/24 rules=10` |
-| 従量制限 | `peerRateMbps=200` でHTBクラス生成 |
+| 従量制限 | `peerRateMbps=500` でHTBクラス生成 |
 | DNSフォワーダー | `tunnel dns forwarder listening addr=10.7.0.1:53` |
 | Windows/Linux ビルド | 両OS `go build` PASS |
 
