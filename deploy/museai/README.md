@@ -77,3 +77,11 @@ sudo bash deploy/museai/monitor.sh
 - 自宅ルーターの **UDPポート転送**(nodeマシンのIPへ)
 - control の **admin token / node token** の生成と配布
 - 無料quota の設定(`examples/control.json` の `defaultQuota`)
+---
+
+## さらに: Muse が自分で読んで実行する導入書
+
+**[MUSE-ONBOARDING.md](MUSE-ONBOARDING.md)** に、Muse が自分のVMで
+そのまま実行できる手順(前提・接続・確認・契約・障害切り分け・解除)を
+日本語でまとめています。運用者はトークンとURLを渡すだけで、後はMuseが
+この書で自走します。
