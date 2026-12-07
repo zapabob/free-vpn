@@ -3,6 +3,14 @@
 WireGuard ベースの無料VPN **一式**(制御サーバー / ノードエージェント / Windows クライアント)です。
 Go 標準ライブラリのみ・外部依存ゼロで、3バイナリを `go build ./...` で作れます。
 
+## アーキテクチャ図
+
+![free-vpn architecture](docs/architecture.png)
+
+- インタラクティブ版(SVG、レガCentre/凡例/注記つき): [docs/architecture.html](docs/architecture.html)
+- Tailscale 経由の構成手順と実証結果: [deploy/tailscale.md](deploy/tailscale.md)
+- Muse(クラウドAIエージェント)向け導入書: [deploy/museai/MUSE-ONBOARDING.md](deploy/museai/MUSE-ONBOARDING.md)
+
 ```
 利用者PC (Windows)                     VPS (WireGuard ノード)        制御サーバー
 ┌──────────────────────┐   WireGuard   ┌──────────────────────┐      ┌──────────────────────┐
