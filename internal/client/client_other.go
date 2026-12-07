@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package client
 
@@ -7,25 +7,16 @@ import (
 	"errors"
 )
 
-// Tunnel bring-up is implemented for Windows first; other platforms use a
-// wg-quick style flow that is not implemented yet. Signatures must match
-// client_windows.go so callers compile on every platform.
+// Tunnel bring-up is implemented for Windows (wireguard.exe) and Linux
+// (wg-quick); other platforms need their own manager.
 func (t *Tunnel) InstallTunnel(confPath string) error {
-	return errors.New("tunnel install: windows only in this MVP; import the generated config with wg-quick instead")
+	return errors.New("tunnel install: windows or linux only in this MVP")
 }
 
 func (t *Tunnel) UninstallTunnel() error {
-	return errors.New("tunnel uninstall: windows only in this MVP")
+	return errors.New("tunnel uninstall: windows or linux only in this MVP")
 }
 
 func (t *Tunnel) Status(ctx context.Context, wgExe string) (bool, string, error) {
-	return false, "", errors.New("tunnel status: windows only in this MVP")
-}
-
-func EnableKillSwitch(endpointIP string, allowedIPs []string) error {
-	return errors.New("kill switch: windows only in this MVP")
-}
-
-func DisableKillSwitch() error {
-	return errors.New("kill switch: windows only in this MVP")
+	return false, "", errors.New("tunnel status: windows or linux only in this MVP")
 }

@@ -231,3 +231,46 @@ WireGuard は自前でDNSを設定するため影響なし)
 (2)回線自体が上限(5.4MB/s)。WireGuard の中継オーバーヘッド自体は約2割。
 速度が目的なら dualnic-bond(2NIC分割)の守備であり、free-vpn は匿名/出口の道具。
 ノードは Docker でなく WSL2 ネイティブ or VPS に載せるべき。
+
+## MuseAI×自宅回線×Tailscale(v0.2.0・2026-12-07追記)
+
+依頼: 「MuseAIに自宅回線を使わせる」「Tailscale経由で」「全部お前がやるんやで」
+
+### 実装(全てテスト済み)
+
+1. **Linuxクライアント**(`internal/client/client_linux.go`): wg-quick で install/remove/status。
+   `resolvconf` が無い環境では DNS 行を警告付きで落としてトンネルは成立させる
+   (WSL/最小コンテナで wg-quick がロールバックする問題の回避)
+2. **Linuxキルスイッチ**(`internal/client/killswitch_linux.go`): iptables チェーン
+   `FREEVPN_KS`(tunnel iface + endpoint + lo 以外 DROP)。Windows は netsh 版と同一シグネチャに統一
+3. **node 安全弁**(`internal/node/safeegress.go`):
+   - **LAN分離**: tunnel から 10/8・172.16/12・192.168/16・169.254/16・127/8・100.64/10(CGNAT)・
+     0/8・224/4・240/4 と**自宅サブネット(既定経路から自動算出)**を DROP(先頭挿入)
+   - **peer毎の帯域上限**: tc/HTB で `PeerRateMbps` を適用
+4. **DDNS**(`internal/node/ddns.go` + `POST /v1/node/endpoint`): 5分毎に公開IPを確認し、
+   変わっていればcontrolに再登録。CGNAT/プライベートは「手動設定が必要」と警告
+5. **MuseAIバンドル**(`deploy/museai/`): `museai-client.sh`(up/down/status)、
+   `freevpn-museai.service`(自動復帰・10回失敗で停止)、`monitor.sh`(ハンドシェイク/転送量監視)、
+   `museai-connect.sh`(systemd wrapper)
+6. **Go 1.27/Windows の `os.ExpandEnv` は `%VAR%` を展開しない**問題への対処は v0.1.1 で実施済み
+
+### 実証(Docker・2026-12-07)
+
+| 検証 | 結果 |
+|---|---|
+| コントロール(Tailscale MagicDNS + `tailscale cert` 証明書) | healthz OK・アカウント発行 OK。**CAピン不要**(公開trusted) |
+| ノードUDP | `LocalAddress=100.91.183.75`(Tailscale IP)にバインド。**ルーター転送不要** |
+| クライアント(特権コンテナ) | `tunnel established` / `latest handshake: Now` |
+| safe egress | `tunnel peers isolated from private space iface=wg0 lan=10.99.0.0/24 rules=10` |
+| DNS フォワーダー | `tunnel dns forwarder listening addr=10.7.0.1:53` |
+| Windows/Linux ビルド | 両OS `go build` PASS、`go test ./...` 全PASS |
+
+### ユーザー環境の条件(申告済み)
+
+- 自宅は光回線600Mbps(帯域は問題なし)
+- Tailscale: 自宅PC=100.91.183.75, MuseAI=`muse`=100.68.237.4, Funnel は :10000/:8443 等を使用中
+
+### インシデント(別途 deploy/tailscale.md に明記)
+
+- `tailscale funnel/serve` を誤操作: root(443) の `/` が `127.0.0.1:18799` を向くよう変更、
+  18799 ポート funnel が一時消失(復久済み)。**root `/` の元の値は不明のためユーザー確認待ち**

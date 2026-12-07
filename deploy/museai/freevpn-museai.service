@@ -1,0 +1,18 @@
+[Unit]
+Description=free-vpn MuseAI cloud agent tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/museai-connect up
+ExecStop=/usr/local/bin/museai-connect down
+Restart=on-failure
+RestartSec=30
+# 10回失敗したら諦めてレポート(ループで回線を圧迫しない)
+StartLimitIntervalSec=0
+StartLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target

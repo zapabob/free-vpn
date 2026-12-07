@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -257,6 +258,28 @@ func (s *Store) DisableAccount(id string) error {
 	}
 	s.audit("admin", "account.disable", id)
 	return s.flush()
+}
+
+// SetNodeEndpoint updates a node's public endpoint (node self-service for
+// home lines whose IP changes).
+func (s *Store) SetNodeEndpoint(name, endpoint string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if endpoint == "" {
+		return errors.New("endpoint is required")
+	}
+	for i := range s.data.Nodes {
+		if s.data.Nodes[i].Name == name {
+			changed := s.data.Nodes[i].Endpoint != endpoint
+			s.data.Nodes[i].Endpoint = endpoint
+			s.audit("node:"+name, "node.endpoint", endpoint)
+			if changed {
+				slog.Info("node endpoint updated", "node", name, "endpoint", endpoint)
+			}
+			return s.flush()
+		}
+	}
+	return fmt.Errorf("node %s not found", name)
 }
 
 // SetQuota overrides an account's byte allowance (admin operation, tests).

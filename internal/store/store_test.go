@@ -163,6 +163,28 @@ func TestUpsertNodeValidates(t *testing.T) {
 	}
 }
 
+func TestSetNodeEndpoint(t *testing.T) {
+	st := testStore(t)
+	registerTestNode(t, st, "wg0", "10.7.0.0/24", "10.7.0.1")
+	n, _ := st.Node("wg0")
+	if n.Endpoint != "vpn.example.com:51820" {
+		t.Fatalf("seed endpoint: %s", n.Endpoint)
+	}
+	if err := st.SetNodeEndpoint("wg0", "203.0.113.77:51820"); err != nil {
+		t.Fatal(err)
+	}
+	n, _ = st.Node("wg0")
+	if n.Endpoint != "203.0.113.77:51820" {
+		t.Fatalf("endpoint not updated: %s", n.Endpoint)
+	}
+	if err := st.SetNodeEndpoint("nope", "203.0.113.77:51820"); err == nil {
+		t.Fatal("unknown node must error")
+	}
+	if err := st.SetNodeEndpoint("wg0", ""); err == nil {
+		t.Fatal("empty endpoint must error")
+	}
+}
+
 func TestPersistenceAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "control.json")
 	st, err := Open(path)

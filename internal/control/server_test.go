@@ -16,11 +16,11 @@ import (
 )
 
 type testEnv struct {
-	t       *testing.T
-	srv     *httptest.Server
-	client  *http.Client
-	adminTk string
-	st      *store.Store
+	t          *testing.T
+	srv        *httptest.Server
+	client     *http.Client
+	adminToken string
+	st         *store.Store
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -41,7 +41,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	ts := httptest.NewTLSServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{t: t, srv: ts, client: ts.Client(), adminTk: cfg.AdminTokens[0], st: st}
+	return &testEnv{t: t, srv: ts, client: ts.Client(), adminToken: cfg.AdminTokens[0], st: st}
 }
 
 func (e *testEnv) do(method, path, token string, body any) (int, map[string]any) {
@@ -97,7 +97,7 @@ func (e *testEnv) registerNode(t *testing.T, name, subnet, gateway string) strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out := e.do(http.MethodPost, "/v1/admin/nodes", e.adminTk, map[string]any{
+	code, out := e.do(http.MethodPost, "/v1/admin/nodes", e.adminToken, map[string]any{
 		"name": name, "endpoint": "vpn.example.com:51820",
 		"publicKey": pub.String(), "subnet": subnet, "gateway": gateway,
 		"dns": []string{gateway}, "port": 51820,
@@ -187,14 +187,14 @@ func TestFullLifecycle(t *testing.T) {
 	}
 
 	// Admin visibility.
-	code, admin := e.do(http.MethodGet, "/v1/admin/accounts", e.adminTk, nil)
+	code, admin := e.do(http.MethodGet, "/v1/admin/accounts", e.adminToken, nil)
 	if code != 200 {
 		t.Fatalf("admin accounts: %d", code)
 	}
 	if accts, _ := admin["accounts"].([]any); len(accts) != 1 {
 		t.Fatalf("admin must see one account, got %v", accts)
 	}
-	code, audit := e.do(http.MethodGet, "/v1/admin/audit", e.adminTk, nil)
+	code, audit := e.do(http.MethodGet, "/v1/admin/audit", e.adminToken, nil)
 	if code != 200 {
 		t.Fatalf("audit: %d", code)
 	}
@@ -261,8 +261,46 @@ func TestInvalidInputsRejected(t *testing.T) {
 	}); code != http.StatusUnauthorized {
 		t.Fatalf("bad admin token must be 401, got %d", code)
 	}
-	if code, _ := e.do(http.MethodGet, "/v1/admin/nope", e.adminTk, nil); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodGet, "/v1/admin/nope", e.adminToken, nil); code != http.StatusNotFound {
 		t.Fatalf("unknown admin action must be 404, got %d", code)
+	}
+}
+
+// A home node whose public IP changes must be able to re-register it, or
+// clients keep dialing a dead endpoint.
+func TestNodeCanUpdateOwnEndpoint(t *testing.T) {
+	e := newTestEnv(t)
+	_, _ = e.createAccount(t)
+	nodeToken := e.registerNode(t, "wg0", "10.7.0.0/24", "10.7.0.1") // endpoint vpn.example.com:51820
+
+	if code, out := e.do(http.MethodPost, "/v1/node/endpoint", nodeToken,
+		map[string]any{"endpoint": "203.0.113.77:51820"}); code != 200 {
+		t.Fatalf("endpoint update: %d %v", code, out)
+	}
+	// The new endpoint is what a fresh issuance advertises.
+	code, out := e.do(http.MethodGet, "/v1/admin/nodes", e.adminToken, nil)
+	if code != 200 {
+		t.Fatalf("admin nodes: %d", code)
+	}
+	nodes := out["nodes"].([]any)
+	if len(nodes) != 1 {
+		t.Fatalf("want one node, got %v", nodes)
+	}
+	ep := nodes[0].(map[string]any)["endpoint"]
+	if ep != "203.0.113.77:51820" {
+		t.Fatalf("endpoint not updated: %v", ep)
+	}
+	// Account tokens must not be able to move a node's endpoint.
+	if code, _ := e.do(http.MethodPost, "/v1/node/endpoint", "account-token", map[string]any{
+		"endpoint": "198.51.100.9:51820",
+	}); code != http.StatusUnauthorized {
+		t.Fatalf("account token on endpoint route must be 401, got %d", code)
+	}
+	// Validation: a bare host without a port is rejected.
+	if code, _ := e.do(http.MethodPost, "/v1/node/endpoint", nodeToken, map[string]any{
+		"endpoint": "203.0.113.77",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("missing port must be 400, got %d", code)
 	}
 }
 

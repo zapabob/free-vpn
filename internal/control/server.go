@@ -100,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/account/key/", s.withLog(s.auth(s.handleRevokeKey)))
 	mux.HandleFunc("/v1/account/usage", s.withLog(s.auth(s.handleUsage)))
 	mux.HandleFunc("/v1/node/usage", s.withLog(s.nodeAuth(s.handleNodeUsage)))
+	mux.HandleFunc("/v1/node/endpoint", s.withLog(s.nodeAuth(s.handleNodeEndpoint)))
 	mux.HandleFunc("/v1/node/", s.withLog(s.nodeAuth(s.handleNodePeers)))
 	mux.HandleFunc("/v1/admin/", s.withLog(s.adminAuth(s.handleAdmin)))
 	mux.HandleFunc("/healthz", s.withLog(func(w http.ResponseWriter, r *http.Request) {
@@ -352,6 +353,32 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"usedBytes": used, "quotaBytes": quota, "keys": keys,
 	})
+}
+
+// handleNodeEndpoint lets a node update its own public endpoint (home lines
+// whose IP changes; NAT'ed nodes must set the forwarded address).
+func (s *Server) handleNodeEndpoint(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	var req struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if _, port, err := net.SplitHostPort(req.Endpoint); err != nil || port == "" {
+		writeErr(w, http.StatusBadRequest, "endpoint must be host:port")
+		return
+	}
+	node := strings.TrimPrefix(subjectOf(r), "node:")
+	if err := s.store.SetNodeEndpoint(node, req.Endpoint); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"endpoint": req.Endpoint})
 }
 
 // handleNodeUsage ingests per-peer counters from a node agent.

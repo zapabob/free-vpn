@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zapabob/free-vpn/internal/config"
@@ -30,20 +31,22 @@ import (
 
 // Config is the node agent configuration.
 type Config struct {
-	ControlURL string // e.g. https://control.example.com:8443
-	CACert     string // optional: PEM bundle to pin the control certificate
-	Name       string // registered node name
-	Token      string // node agent bearer token
-	Interface  string // WireGuard interface, e.g. wg0
-	KeyFile    string // path of this node's private key (created on first run)
-	WGBin      string // path to the wg binary (default "wg")
-	Port       int    // UDP listen port for the WireGuard interface
-	Endpoint   string // public host:port, printed by -keygen for registration
-	Subnet     string // tunnel subnet, printed by -keygen for registration
-	Gateway    string // tunnel gateway inside the subnet, printed by -keygen
-	DNSForward *bool  // run the tunnel DNS forwarder on the gateway (default true)
-	Interval   config.Duration
-	DryRun     bool // render the config but never touch the system
+	ControlURL   string // e.g. https://control.example.com:8443
+	CACert       string // optional: PEM bundle to pin the control certificate
+	Name         string // registered node name
+	Token        string // node agent bearer token
+	Interface    string // WireGuard interface, e.g. wg0
+	KeyFile      string // path of this node's private key (created on first run)
+	WGBin        string // path to the wg binary (default "wg")
+	Port         int    // UDP listen port for the WireGuard interface
+	Endpoint     string // public host:port, printed by -keygen for registration
+	Subnet       string // tunnel subnet, printed by -keygen for registration
+	Gateway      string // tunnel gateway inside the subnet, printed by -keygen
+	DNSForward   *bool  // run the tunnel DNS forwarder on the gateway (default true)
+	SafeEgress   *bool  // isolate tunnel peers from private/LAN space (default true)
+	PeerRateMbps int    // per-peer tunnel egress ceiling; 0 = unlimited
+	Interval     config.Duration
+	DryRun       bool // render the config but never touch the system
 }
 
 // Agent reconciles peers and reports usage.
@@ -53,6 +56,16 @@ type Agent struct {
 	priv wgkeys.PrivateKey
 	http *http.Client
 	dns  *dnsForwarder
+
+	safeOnce  sync.Once
+	paceOnce  sync.Once
+	lanCached string
+	lastPeers []peer
+}
+
+// safeEgressEnabled reports whether LAN isolation should run.
+func (c Config) safeEgressEnabled() bool {
+	return c.SafeEgress == nil || *c.SafeEgress
 }
 
 // dnsForwardEnabled reports whether the tunnel DNS forwarder should run.
@@ -146,6 +159,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	t := time.NewTicker(a.cfg.Interval.D())
 	defer t.Stop()
+	go a.watchEndpoint(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -192,6 +206,10 @@ func (a *Agent) reconcile(ctx context.Context) error {
 		// DNS is what makes a full-tunnel client usable; without it the
 		// tunnel activates and name resolution dies. Log loudly, don't die.
 		a.log.Error("dns forwarder failed", "err", err)
+	}
+	if a.cfg.safeEgressEnabled() {
+		a.lastPeers = resp.Peers
+		a.ensureSafeEgress()
 	}
 	if err := a.wgSyncconf(ctx, []byte(cfgText)); err != nil {
 		return err

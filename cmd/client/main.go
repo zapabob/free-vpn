@@ -177,8 +177,8 @@ func main() {
 				slog.Error("register failed", "err", err)
 				os.Exit(1)
 			}
-			if err := client.EnableKillSwitch(hostOnly(t.Endpoint), t.AllowedIPs); err != nil {
-				slog.Error("kill switch failed", "err", err)
+			if err := client.EnableKillSwitch(cfg.TunnelName, hostOnly(t.Endpoint)); err != nil {
+				slog.Error("kill switch failed", "err", err, "hint", "run as root / elevated")
 				os.Exit(1)
 			}
 			slog.Info("kill switch enabled")

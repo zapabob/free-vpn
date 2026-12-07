@@ -94,14 +94,13 @@ func serviceRunning(name string) (bool, error) {
 	return strings.Contains(string(out), "RUNNING"), nil
 }
 
-// EnableKillSwitch blocks outbound traffic except the tunnel subnets and the
-// VPN endpoint, so a dropped tunnel cannot leak. Requires elevation. Rules are
-// named so DisableKillSwitch removes exactly what it created.
-func EnableKillSwitch(endpointIP string, allowedIPs []string) error {
-	allow := map[string]bool{endpointIP: true}
-	for _, cidr := range allowedIPs {
-		allow[cidr] = true
-	}
+// EnableKillSwitch blocks outbound traffic except the VPN endpoint, so a
+// dropped tunnel cannot leak. Requires elevation. Rules are named so
+// DisableKillSwitch removes exactly what it created.
+// The signature mirrors the Linux variant (iface is unused on Windows:
+// the tunnel rides over the allowed endpoint).
+func EnableKillSwitch(iface, endpointIP string) error {
+	_ = iface
 	add := func(name string, args ...string) error {
 		out, err := exec.Command("netsh", args...).CombinedOutput()
 		if err != nil {
@@ -113,17 +112,12 @@ func EnableKillSwitch(endpointIP string, allowedIPs []string) error {
 		"name=FreeVPN-KillSwitch-Block-Out", "dir=out", "action=block", "enable=yes"); err != nil {
 		return err
 	}
-	for cidr := range allow {
-		if cidr == "" {
-			continue
-		}
-		name := "FreeVPN-KillSwitch-Allow-" + cidr
-		if err := add(name, "advfirewall", "firewall", "add", "rule",
-			"name="+name, "dir=out", "action=allow", "enable=yes", "remoteip="+cidr); err != nil {
-			return err
-		}
+	if endpointIP == "" {
+		return nil
 	}
-	return nil
+	name := "FreeVPN-KillSwitch-Allow-" + endpointIP
+	return add(name, "advfirewall", "firewall", "add", "rule",
+		"name="+name, "dir=out", "action=allow", "enable=yes", "remoteip="+endpointIP)
 }
 
 // DisableKillSwitch removes every rule the kill switch created.
